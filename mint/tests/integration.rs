@@ -18,16 +18,32 @@
 //! 4. Anywhere you see query(&deps, ...) you must replace it with query(&mut deps, ...)
 
 use cosmwasm_std::{
-    from_binary, Decimal, HandleResponse, HandleResult, HumanAddr, InitResponse, StdError,
+    from_binary, Coin, Decimal, HandleResponse, HandleResult, HumanAddr, InitResponse, StdError,
 };
-use cosmwasm_vm::testing::{handle, init, mock_env, mock_instance, query};
+use cosmwasm_vm::testing::{
+    handle, init, mock_dependencies, mock_env, query, MockApi, MockQuerier, MockStorage,
+};
+use cosmwasm_vm::Instance;
 
-use mirror_mint::msg::{AssetResponse, ConfigResponse, HandleMsg, InitMsg, QueryMsg};
+use mirror_mint::msg::{ConfigAssetResponse, ConfigGeneralResponse, HandleMsg, InitMsg, QueryMsg};
 
 // This line will test the output of cargo wasm
 static WASM: &[u8] = include_bytes!("../target/wasm32-unknown-unknown/release/mirror_mint.wasm");
 // You can uncomment this line instead to test productionified build from rust-optimizer
 // static WASM: &[u8] = include_bytes!("../contract.wasm");
+
+const DEFAULT_GAS_LIMIT: u64 = 500_000;
+
+pub fn mock_instance(
+    wasm: &[u8],
+    contract_balance: &[Coin],
+) -> Instance<MockStorage, MockApi, MockQuerier> {
+    // TODO: check_wasm is not exported from cosmwasm_vm
+    // let terra_features = features_from_csv("staking,terra");
+    // check_wasm(wasm, &terra_features).unwrap();
+    let deps = mock_dependencies(20, contract_balance);
+    Instance::from_code(wasm, deps, DEFAULT_GAS_LIMIT).unwrap()
+}
 
 #[test]
 fn proper_initialization() {
@@ -50,10 +66,10 @@ fn proper_initialization() {
     assert_eq!(0, res.messages.len());
 
     // it worked, let's query the state
-    let res = query(&mut deps, QueryMsg::Config {}).unwrap();
-    let config: ConfigResponse = from_binary(&res).unwrap();
-    let res = query(&mut deps, QueryMsg::Config {}).unwrap();
-    let asset: AssetResponse = from_binary(&res).unwrap();
+    let res = query(&mut deps, QueryMsg::ConfigGeneral {}).unwrap();
+    let config: ConfigGeneralResponse = from_binary(&res).unwrap();
+    let res = query(&mut deps, QueryMsg::ConfigAsset {}).unwrap();
+    let asset: ConfigAssetResponse = from_binary(&res).unwrap();
     assert_eq!("addr0000", config.owner.as_str());
     assert_eq!("uusd", config.collateral_denom.as_str());
     assert_eq!(Decimal::percent(10), config.auction_discount);
@@ -94,8 +110,8 @@ fn update_config() {
     assert_eq!(0, res.messages.len());
 
     // it worked, let's query the state
-    let query_result = query(&mut deps, QueryMsg::Config {}).unwrap();
-    let value: ConfigResponse = from_binary(&query_result).unwrap();
+    let query_result = query(&mut deps, QueryMsg::ConfigGeneral {}).unwrap();
+    let value: ConfigGeneralResponse = from_binary(&query_result).unwrap();
     assert_eq!("addr0001", value.owner.as_str());
     assert_eq!("uusd", value.collateral_denom.as_str());
     assert_eq!(Decimal::percent(10), value.auction_discount);
