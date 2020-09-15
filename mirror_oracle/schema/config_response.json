@@ -3,23 +3,15 @@
   "title": "ConfigResponse",
   "type": "object",
   "required": [
-    "asset_token",
     "base_denom",
-    "owner",
-    "quote_denom"
+    "owner"
   ],
   "properties": {
-    "asset_token": {
-      "$ref": "#/definitions/HumanAddr"
-    },
     "base_denom": {
       "type": "string"
     },
     "owner": {
       "$ref": "#/definitions/HumanAddr"
-    },
-    "quote_denom": {
-      "type": "string"
     }
   },
   "definitions": {
