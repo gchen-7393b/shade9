@@ -20,7 +20,15 @@
       ],
       "properties": {
         "pool_info": {
-          "type": "object"
+          "type": "object",
+          "required": [
+            "asset_token"
+          ],
+          "properties": {
+            "asset_token": {
+              "$ref": "#/definitions/HumanAddr"
+            }
+          }
         }
       }
     },
@@ -33,10 +41,20 @@
         "reward_info": {
           "type": "object",
           "required": [
-            "address"
+            "staker"
           ],
           "properties": {
-            "address": {
+            "asset_token": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/HumanAddr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "staker": {
               "$ref": "#/definitions/HumanAddr"
             }
           }
