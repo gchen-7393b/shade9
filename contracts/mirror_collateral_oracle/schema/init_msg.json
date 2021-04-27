@@ -3,9 +3,13 @@
   "title": "InitMsg",
   "type": "object",
   "required": [
+    "base_denom",
     "owner"
   ],
   "properties": {
+    "base_denom": {
+      "type": "string"
+    },
     "owner": {
       "$ref": "#/definitions/HumanAddr"
     }
