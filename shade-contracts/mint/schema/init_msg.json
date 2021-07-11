@@ -3,12 +3,28 @@
   "title": "InitMsg",
   "type": "object",
   "required": [
-    "count"
+    "oracle_contract",
+    "oracle_contract_code_hash",
+    "silk_contract",
+    "silk_contract_code_hash"
   ],
   "properties": {
-    "count": {
-      "type": "integer",
-      "format": "int32"
+    "oracle_contract": {
+      "$ref": "#/definitions/HumanAddr"
+    },
+    "oracle_contract_code_hash": {
+      "type": "string"
+    },
+    "silk_contract": {
+      "$ref": "#/definitions/HumanAddr"
+    },
+    "silk_contract_code_hash": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "HumanAddr": {
+      "type": "string"
     }
   }
 }
