@@ -8,6 +8,8 @@ use secret_toolkit::{snip20, utils::{InitCallback, HandleCallback, Query}};
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
 pub struct TreasuryConfig {
     pub owner: HumanAddr,
+    pub scrt_stake: Uint128,
+    pub sscrt: Contract,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
@@ -55,9 +57,8 @@ pub enum HandleMsg {
     },
 
     //Trigger to refresh stake amounts, re-staking to reach approprate amounts
-    // TODO: Maybe initiate unstaking if balance falls below a threshold 
     RefreshStake { },
-    // Trigger to claim all pending staking rewards
+    // Trigger to claim all pending staking rewards and restake them
     ClaimRewards { },
 }
 
