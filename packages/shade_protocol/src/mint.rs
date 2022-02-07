@@ -127,6 +127,10 @@ pub enum QueryMsg {
     Asset { contract: String },
     Config {},
     Limit {},
+    Mint {
+        offer_asset: HumanAddr,
+        amount: Uint128,
+    },
 }
 
 impl Query for QueryMsg {
@@ -154,5 +158,9 @@ pub enum QueryAnswer {
         minted: Uint128,
         limit: Uint128,
         last_refresh: String,
+    },
+    Mint {
+        asset: HumanAddr,
+        amount: Uint128,
     },
 }
