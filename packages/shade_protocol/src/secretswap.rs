@@ -1,6 +1,12 @@
-use crate::utils::asset::Contract;
+use crate::{
+    band, dex, mint,
+    utils::{
+        asset::Contract,
+        price::{normalize_price, translate_price},
+    },
+};
 use cosmwasm_math_compat::Uint128;
-use cosmwasm_std::HumanAddr;
+use cosmwasm_std::{Api, Extern, HumanAddr, Querier, StdError, StdResult, Storage};
 use schemars::JsonSchema;
 use secret_toolkit::utils::Query;
 use serde::{Deserialize, Serialize};
@@ -70,4 +76,78 @@ pub struct PairResponse {
 pub struct PoolResponse {
     pub assets: Vec<Asset>,
     pub total_share: Uint128,
+}
+
+pub fn is_pair<S: Storage, A: Api, Q: Querier>(
+    deps: &mut Extern<S, A, Q>,
+    pair: Contract,
+) -> StdResult<bool> {
+    Ok(
+        match (PairQuery::Pair {}).query::<Q, PairResponse>(
+            &deps.querier,
+            pair.code_hash,
+            pair.address.clone(),
+        ) {
+            Ok(_) => true,
+            Err(_) => false,
+        },
+    )
+}
+
+pub fn price<S: Storage, A: Api, Q: Querier>(
+    deps: &Extern<S, A, Q>,
+    pair: dex::TradingPair,
+    sscrt: Contract,
+    band: Contract,
+) -> StdResult<Uint128> {
+    let scrt_result = band::reference_data(deps, "SCRT".to_string(), "USD".to_string(), band)?;
+
+    // SCRT-USD / SCRT-symbol
+    Ok(translate_price(
+        scrt_result.rate,
+        normalize_price(
+            amount_per_scrt(deps, pair.clone(), sscrt)?,
+            pair.asset.token_info.decimals,
+        ),
+    ))
+}
+
+pub fn amount_per_scrt<S: Storage, A: Api, Q: Querier>(
+    deps: &Extern<S, A, Q>,
+    pair: dex::TradingPair,
+    sscrt: Contract,
+) -> StdResult<Uint128> {
+    let response: SimulationResponse = PairQuery::Simulation {
+        offer_asset: Asset {
+            amount: Uint128::new(1_000_000), // 1 sSCRT (6 decimals)
+            info: AssetInfo {
+                token: Token {
+                    contract_addr: sscrt.address,
+                    token_code_hash: sscrt.code_hash,
+                    viewing_key: "SecretSwap".to_string(),
+                },
+            },
+        },
+    }
+    .query(
+        &deps.querier,
+        pair.contract.code_hash,
+        pair.contract.address,
+    )?;
+
+    Ok(response.return_amount)
+}
+
+pub fn pool_cp<S: Storage, A: Api, Q: Querier>(
+    deps: &Extern<S, A, Q>,
+    pair: dex::TradingPair,
+) -> StdResult<Uint128> {
+    let pool: PoolResponse = PairQuery::Pool {}.query(
+        &deps.querier,
+        pair.contract.code_hash,
+        pair.contract.address,
+    )?;
+
+    // Constant Product
+    Ok(pool.assets[0].amount * pool.assets[1].amount)
 }
