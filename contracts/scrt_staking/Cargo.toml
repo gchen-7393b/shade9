@@ -1,4 +1,4 @@
-[package]
+[package] 
 name = "scrt_staking"
 version = "0.1.0"
 authors = ["Jack Swenson <jacksonswenson22@gmail.com>"]
@@ -29,3 +29,11 @@ shade-protocol = { version = "0.1.0", path = "../../packages/shade_protocol", fe
   "math",
 ] }
 schemars = "0.7"
+serde = { version = "1.0.103", default-features = false, features = ["derive"] }
+snafu = { version = "0.6.3" }
+
+[dev-dependencies]
+contract_harness = { version = "0.1.0", path = "../../packages/contract_harness", features = ["scrt_staking", "snip20_reference_impl", "snip20" ] }
+shade-protocol = { version = "0.1.0", path = "../../packages/shade_protocol", features = [
+  "ensemble",
+] }
