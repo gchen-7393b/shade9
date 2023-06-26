@@ -3,7 +3,7 @@ use shade_protocol::c_std::{to_binary, Addr, BlockInfo, Timestamp, Uint128};
 use shade_protocol::{
     contract_interfaces::{basic_staking, query_auth, snip20},
     multi_test::App,
-    utils::{ExecuteCallback, InstantiateCallback, MultiTestable, Query},
+    utils::{asset::RawContract, ExecuteCallback, InstantiateCallback, MultiTestable, Query},
 };
 
 use shade_multi_test::multi::{
@@ -17,6 +17,12 @@ use shade_multi_test::multi::{
 fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
     let mut app = App::default();
 
+    app.set_block(BlockInfo {
+        height: 1,
+        time: Timestamp::from_seconds(0),
+        chain_id: "chain_id".to_string(),
+    });
+
     // init block time for predictable behavior
     app.set_block(BlockInfo {
         height: 1,
@@ -28,7 +34,11 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
     let admin_user = Addr::unchecked("admin");
     let staking_user = Addr::unchecked("staker");
     let transfer_user = Addr::unchecked("transfer");
-    let treasury = Addr::unchecked("treasury");
+
+    let reward_user = Addr::unchecked("reward_user");
+    let reward_amount = Uint128::new(100000000);
+    let reward_start = Uint128::new(100);
+    let reward_end = Uint128::new(1000);
 
     let token = snip20::InstantiateMsg {
         name: "stake_token".into(),
@@ -43,6 +53,10 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
             snip20::InitialBalance {
                 amount: transfer_amount,
                 address: transfer_user.to_string(),
+            },
+            snip20::InitialBalance {
+                amount: reward_amount,
+                address: reward_user.to_string(),
             },
         ]),
         query_auth: None,
@@ -115,11 +129,10 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
         admin_auth: admin_contract.into(),
         query_auth: query_contract.into(),
         stake_token: token.clone().into(),
-        treasury: treasury.into(),
+        airdrop: None,
         unbond_period: Uint128::zero(),
         max_user_pools: Uint128::one(),
         viewing_key: viewing_key.clone(),
-        reward_cancel_threshold: Uint128::zero(),
     }
     .test_init(
         BasicStaking::default(),
@@ -129,14 +142,37 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
         &[],
     )
     .unwrap();
-    println!("BASIC STAKING {}", basic_staking.address);
+
+    // Init Rewards
+    snip20::ExecuteMsg::Send {
+        recipient: basic_staking.address.to_string().clone(),
+        recipient_code_hash: None,
+        amount: reward_amount,
+        msg: Some(
+            to_binary(&basic_staking::Action::Rewards {
+                start: reward_start,
+                end: reward_end,
+            })
+            .unwrap(),
+        ),
+        memo: None,
+        padding: None,
+    }
+    .test_exec(&token, &mut app, reward_user.clone(), &[])
+    .unwrap();
 
     // Stake staking user
     snip20::ExecuteMsg::Send {
         recipient: basic_staking.address.to_string().clone(),
         recipient_code_hash: None,
         amount: stake_amount,
-        msg: Some(to_binary(&basic_staking::Action::Stake { compound: None }).unwrap()),
+        msg: Some(
+            to_binary(&basic_staking::Action::Stake {
+                compound: None,
+                airdrop_task: None,
+            })
+            .unwrap(),
+        ),
         memo: None,
         padding: None,
     }
@@ -148,18 +184,32 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
         recipient: basic_staking.address.to_string().clone(),
         recipient_code_hash: None,
         amount: transfer_amount,
-        msg: Some(to_binary(&basic_staking::Action::Stake { compound: None }).unwrap()),
+        msg: Some(
+            to_binary(&basic_staking::Action::Stake {
+                compound: None,
+                airdrop_task: None,
+            })
+            .unwrap(),
+        ),
         memo: None,
         padding: None,
     }
     .test_exec(&token, &mut app, transfer_user.clone(), &[])
     .unwrap();
 
+    // Skip to end of rewards
+    app.set_block(BlockInfo {
+        height: 1,
+        time: Timestamp::from_seconds(reward_end.u128() as u64),
+        chain_id: "chain_id".to_string(),
+    });
+
     // Transfer should fail, not on whitelist
     match (basic_staking::ExecuteMsg::TransferStake {
         amount: transfer_amount,
         recipient: staking_user.clone().into(),
-        compound: Some(true),
+        compound: Some(false),
+        padding: None,
     }
     .test_exec(&basic_staking, &mut app, transfer_user.clone(), &[]))
     {
@@ -172,16 +222,9 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
     // Add transfer user to whitelist
     basic_staking::ExecuteMsg::AddTransferWhitelist {
         user: transfer_user.clone().into(),
+        padding: None,
     }
     .test_exec(&basic_staking, &mut app, admin_user.clone(), &[])
-    .unwrap();
-
-    basic_staking::ExecuteMsg::TransferStake {
-        amount: transfer_amount,
-        recipient: staking_user.clone().into(),
-        compound: Some(true),
-    }
-    .test_exec(&basic_staking, &mut app, transfer_user.clone(), &[])
     .unwrap();
 
     // Check whitelist
@@ -200,6 +243,65 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
             panic!("Unexpected transfer whitelist response");
         }
     }
+
+    // check balances to verify rewards claim
+    let stake_user_reward = match (basic_staking::QueryMsg::Balance {
+        auth: basic_staking::Auth::ViewingKey {
+            key: viewing_key.clone(),
+            address: staking_user.clone().into(),
+        },
+        unbonding_ids: None,
+    })
+    .test_query(&basic_staking, &app)
+    .unwrap()
+    {
+        basic_staking::QueryAnswer::Balance {
+            staked,
+            rewards,
+            unbondings,
+        } => {
+            assert_eq!(staked, stake_amount, "Pre-Transfer recipient balance");
+            rewards[0].amount
+        }
+        _ => {
+            panic!("Staking balance query failed");
+        }
+    };
+
+    let transfer_user_reward = match (basic_staking::QueryMsg::Balance {
+        auth: basic_staking::Auth::ViewingKey {
+            key: viewing_key.clone(),
+            address: transfer_user.clone().into(),
+        },
+        unbonding_ids: None,
+    })
+    .test_query(&basic_staking, &app)
+    .unwrap()
+    {
+        basic_staking::QueryAnswer::Balance {
+            staked,
+            rewards,
+            unbondings,
+        } => {
+            assert_eq!(
+                staked, transfer_amount,
+                "Pre-Transfer transfer user balance"
+            );
+            rewards[0].amount
+        }
+        _ => {
+            panic!("Staking balance query failed");
+        }
+    };
+
+    basic_staking::ExecuteMsg::TransferStake {
+        amount: transfer_amount,
+        recipient: staking_user.clone().into(),
+        compound: Some(false),
+        padding: None,
+    }
+    .test_exec(&basic_staking, &mut app, transfer_user.clone(), &[])
+    .unwrap();
 
     // check staking user balance after transfer
     match (basic_staking::QueryMsg::Balance {
@@ -222,9 +324,25 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
                 stake_amount + transfer_amount,
                 "Post-Transfer recipient balance"
             );
+            assert_eq!(rewards.len(), 0, "Recipient rewards claimed");
         }
         _ => {
             panic!("Staking balance query failed");
+        }
+    };
+    // Check recipient rewards claimed
+    match (snip20::QueryMsg::Balance {
+        key: viewing_key.clone(),
+        address: staking_user.clone().into(),
+    })
+    .test_query(&token, &app)
+    .unwrap()
+    {
+        snip20::QueryAnswer::Balance { amount } => {
+            assert_eq!(amount, stake_user_reward, "Recipient rewards claimed",);
+        }
+        _ => {
+            panic!("Snip20 balance query failed");
         }
     };
 
@@ -245,15 +363,33 @@ fn transfer_stake(stake_amount: Uint128, transfer_amount: Uint128) {
             unbondings,
         } => {
             assert_eq!(staked, Uint128::zero(), "Post-Transfer sender balance");
+            assert_eq!(rewards.len(), 0, "Sender rewards claimed");
         }
         _ => {
             panic!("Staking balance query failed");
         }
     };
 
+    // Check sender rewards claimed
+    match (snip20::QueryMsg::Balance {
+        key: viewing_key.clone(),
+        address: transfer_user.clone().into(),
+    })
+    .test_query(&token, &app)
+    .unwrap()
+    {
+        snip20::QueryAnswer::Balance { amount } => {
+            assert_eq!(amount, transfer_user_reward, "Sender rewards claimed");
+        }
+        _ => {
+            panic!("Snip20 balance query failed");
+        }
+    };
+
     // Remove from whitelist
     basic_staking::ExecuteMsg::RemoveTransferWhitelist {
         user: transfer_user.clone().into(),
+        padding: None,
     }
     .test_exec(&basic_staking, &mut app, admin_user.clone(), &[])
     .unwrap();

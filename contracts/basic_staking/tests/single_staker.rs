@@ -3,7 +3,7 @@ use shade_protocol::c_std::{to_binary, Addr, BlockInfo, Timestamp, Uint128};
 use shade_protocol::{
     contract_interfaces::{basic_staking, query_auth, snip20},
     multi_test::App,
-    utils::{ExecuteCallback, InstantiateCallback, MultiTestable, Query},
+    utils::{asset::RawContract, ExecuteCallback, InstantiateCallback, MultiTestable, Query},
 };
 
 use shade_multi_test::multi::{
@@ -34,7 +34,6 @@ fn single_staker_single_pool(
     let admin_user = Addr::unchecked("admin");
     let staking_user = Addr::unchecked("staker");
     let reward_user = Addr::unchecked("reward_user");
-    let treasury = Addr::unchecked("treasury");
 
     let token = snip20::InstantiateMsg {
         name: "stake_token".into(),
@@ -113,12 +112,11 @@ fn single_staker_single_pool(
     let basic_staking = basic_staking::InstantiateMsg {
         admin_auth: admin_contract.into(),
         query_auth: query_contract.into(),
+        airdrop: None,
         stake_token: token.clone().into(),
-        treasury: treasury.into(),
         unbond_period,
         max_user_pools: Uint128::one(),
         viewing_key: viewing_key.clone(),
-        reward_cancel_threshold: Uint128::zero(),
     }
     .test_init(
         BasicStaking::default(),
@@ -158,7 +156,13 @@ fn single_staker_single_pool(
         recipient: basic_staking.address.to_string().clone(),
         recipient_code_hash: None,
         amount: stake_amount,
-        msg: Some(to_binary(&basic_staking::Action::Stake { compound: None }).unwrap()),
+        msg: Some(
+            to_binary(&basic_staking::Action::Stake {
+                compound: None,
+                airdrop_task: None,
+            })
+            .unwrap(),
+        ),
         memo: None,
         padding: None,
     }
@@ -185,6 +189,46 @@ fn single_staker_single_pool(
         }
         _ => {
             panic!("Staking balance query failed");
+        }
+    };
+
+    // Post staking total staked
+    match (basic_staking::QueryMsg::TotalStaked {})
+        .test_query(&basic_staking, &app)
+        .unwrap()
+    {
+        basic_staking::QueryAnswer::TotalStaked { amount } => {
+            assert_eq!(amount, stake_amount, "Post staking total staked");
+        }
+        _ => {
+            panic!("Total Staked query failed");
+        }
+    };
+
+    // Verify stake token
+    match (basic_staking::QueryMsg::StakeToken {})
+        .test_query(&basic_staking, &app)
+        .unwrap()
+    {
+        basic_staking::QueryAnswer::StakeToken { token: stake_token } => {
+            assert_eq!(stake_token, token.address);
+        }
+        _ => {
+            panic!("Total Staked query failed");
+        }
+    };
+
+    // Stake token should be registered
+    match (basic_staking::QueryMsg::RewardTokens {})
+        .test_query(&basic_staking, &app)
+        .unwrap()
+    {
+        basic_staking::QueryAnswer::RewardTokens { tokens } => {
+            assert_eq!(tokens.len(), 1, "Only stake token registered");
+            assert_eq!(tokens[0], token.address);
+        }
+        _ => {
+            panic!("Total Staked query failed");
         }
     };
 
@@ -354,7 +398,7 @@ fn single_staker_single_pool(
     };
 
     // Claim rewards
-    basic_staking::ExecuteMsg::Claim {}
+    basic_staking::ExecuteMsg::Claim { padding: None }
         .test_exec(&basic_staking, &mut app, staking_user.clone(), &[])
         .unwrap();
 
@@ -383,6 +427,7 @@ fn single_staker_single_pool(
     basic_staking::ExecuteMsg::Unbond {
         amount: stake_amount,
         compound: None,
+        padding: None,
     }
     .test_exec(&basic_staking, &mut app, staking_user.clone(), &[])
     .unwrap();
@@ -424,9 +469,12 @@ fn single_staker_single_pool(
         chain_id: "chain_id".to_string(),
     });
 
-    basic_staking::ExecuteMsg::Withdraw { ids: None }
-        .test_exec(&basic_staking, &mut app, staking_user.clone(), &[])
-        .unwrap();
+    basic_staking::ExecuteMsg::Withdraw {
+        ids: None,
+        padding: None,
+    }
+    .test_exec(&basic_staking, &mut app, staking_user.clone(), &[])
+    .unwrap();
 
     match (basic_staking::QueryMsg::Balance {
         auth: basic_staking::Auth::ViewingKey {
